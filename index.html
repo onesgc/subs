@@ -133,42 +133,73 @@
     <a id="btnIncy" class="btn btn-incy" href="#">🚀 Добавить в Incy</a>
     <button class="btn btn-copy" onclick="copyDirect()">📋 Скопировать ссылку</button>
     
-    <input id="subUrlInput" class="input-box" type="text" readonly onclick="this.select();">
+    <input id="subUrlInput" class="input-box" type="text" readonly onclick="this.select();" value="Загрузка...">
     
-    <div class="qr-wrap">
+    <div class="qr-wrap" id="qrWrap" style="display:none;">
       <img id="qrImg" src="" alt="QR Code">
     </div>
-    <div id="noTokenWarn" class="warning" style="display:none;">Токен подписки не указан в адресе ссылки</div>
+    <div id="noTokenWarn" class="warning" style="display:none;">Токен подписки не указан или не найден</div>
   </div>
 
   <div id="toast" class="toast">Ссылка скопирована!</div>
 
   <script>
-    // Базовый адрес вашего рабочего сервера (3X-UI подписка)
-    // Если когда-нибудь сервер изменится, достаточно поменять только эту строчку!
-    const SUB_SERVER = "https://1sgc.ru:9999/subs/";
+    let directSubUrl = "";
 
-    // Получаем токен из ?token=... или из хэша #...
-    const urlParams = new URLSearchParams(window.location.search);
-    let token = urlParams.get('token');
-    if (!token && window.location.hash) {
-      token = window.location.hash.replace('#', '').trim();
+    async function sha256Bytes(str) {
+      const buf = new TextEncoder().encode(str);
+      const hash = await crypto.subtle.digest("SHA-256", buf);
+      return new Uint8Array(hash);
     }
 
-    if (!token) {
-      document.getElementById('noTokenWarn').style.display = 'block';
-      token = "sample_token";
+    function toHex(bytes) {
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
     }
 
-    const directSubUrl = SUB_SERVER + token;
-    const happUrl = "happ://add/" + directSubUrl;
-    const incyUrl = "incy://add/" + directSubUrl;
-    const qrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=" + encodeURIComponent(directSubUrl);
+    async function decryptUrl(b64, token) {
+      const key = await sha256Bytes(token);
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        out[i] = bin.charCodeAt(i) ^ key[i % key.length];
+      }
+      return new TextDecoder().decode(out);
+    }
 
-    document.getElementById('btnHapp').href = happUrl;
-    document.getElementById('btnIncy').href = incyUrl;
-    document.getElementById('subUrlInput').value = directSubUrl;
-    document.getElementById('qrImg').src = qrUrl;
+    async function init() {
+      const urlParams = new URLSearchParams(window.location.search);
+      let token = urlParams.get("token");
+      if (!token && window.location.hash) {
+        token = window.location.hash.replace("#", "").trim();
+      }
+
+      if (!token) {
+        document.getElementById("noTokenWarn").style.display = "block";
+        document.getElementById("subUrlInput").value = "";
+        return;
+      }
+
+      try {
+        const idHash = toHex(await sha256Bytes("id:" + token)).slice(0, 16);
+        const resp = await fetch("./map.json?t=" + Date.now());
+        const map = await resp.json();
+        if (!map[idHash]) {
+          document.getElementById("noTokenWarn").style.display = "block";
+          document.getElementById("subUrlInput").value = "";
+          return;
+        }
+
+        directSubUrl = await decryptUrl(map[idHash], token);
+        document.getElementById("btnHapp").href = "happ://add/" + directSubUrl;
+        document.getElementById("btnIncy").href = "incy://add/" + directSubUrl;
+        document.getElementById("subUrlInput").value = directSubUrl;
+        document.getElementById("qrImg").src = "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=" + encodeURIComponent(directSubUrl);
+        document.getElementById("qrWrap").style.display = "inline-block";
+      } catch (e) {
+        document.getElementById("noTokenWarn").style.display = "block";
+        document.getElementById("subUrlInput").value = "Ошибка загрузки";
+      }
+    }
 
     function showToast() {
       const t = document.getElementById("toast");
@@ -177,6 +208,7 @@
     }
 
     function copyDirect() {
+      if (!directSubUrl) return;
       if (navigator.clipboard && window.isSecureContext) {
         navigator.clipboard.writeText(directSubUrl).then(showToast).catch(fallbackCopy);
       } else {
@@ -196,6 +228,8 @@
         alert("Скопируйте ссылку вручную из поля ввода");
       }
     }
+
+    init();
   </script>
 </body>
 </html>
